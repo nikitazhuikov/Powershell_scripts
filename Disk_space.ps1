@@ -1,0 +1,1 @@
+(Get-ChildItem -Path $folderPath -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1 GB
