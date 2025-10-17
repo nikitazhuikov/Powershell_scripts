@@ -9,17 +9,26 @@ $errorLogs = Get-ChildItem -Path $logPath -Filter "*errors.txt"
 $errorTypes = @{}
 
 foreach ($logFile in $errorLogs) {
-    $content = Get-Content -Path $logFile.FullName
+    Write-Host "Обработка файла: $($logFile.Name)" -ForegroundColor Gray
     
-    foreach ($line in $content) {
-        if ($line -match 'Exception occurred: (.+)$') {
-            $exceptionType = $matches[1]
-            if ($errorTypes.ContainsKey($exceptionType)) {
-                $errorTypes[$exceptionType]++
-            } else {
-                $errorTypes[$exceptionType] = 1
+    # Используем Get-Content с ReadCount для потокового чтения больших файлов
+    try {
+        Get-Content -Path $logFile.FullName -ReadCount 1000 | ForEach-Object {
+            foreach ($line in $_) {
+                if ($line -match 'Exception occurred: (.+)$') {
+                    $exceptionType = $matches[1]
+                    if ($errorTypes.ContainsKey($exceptionType)) {
+                        $errorTypes[$exceptionType]++
+                    } else {
+                        $errorTypes[$exceptionType] = 1
+                    }
+                }
             }
         }
+    }
+    catch {
+        Write-Warning "Ошибка при чтении файла $($logFile.Name): $($_.Exception.Message)"
+        continue
     }
 }
 
@@ -112,11 +121,19 @@ Write-Host "`n=== SQL ERROR DETAILS ===" -ForegroundColor Cyan
 
 $sqlErrors = @{}
 $errorLogs | ForEach-Object {
-    $content = Get-Content -Path $_.FullName
-    for ($i = 0; $i -lt $content.Count; $i++) {
-        if ($content[$i] -match 'Exception occurred: System.Data.SqlClient.SqlException') {
-            if ($i + 1 -lt $content.Count) {
-                $errorMsg = $content[$i + 1].Trim()
+    Write-Host "Анализ SQL ошибок в файле: $($_.Name)" -ForegroundColor Gray
+    
+    try {
+        # Используем потоковое чтение для больших файлов
+        $lineNumber = 0
+        $previousLine = ""
+        
+        Get-Content -Path $_.FullName -ReadCount 1 | ForEach-Object {
+            $currentLine = $_[0]
+            $lineNumber++
+            
+            if ($previousLine -match 'Exception occurred: System.Data.SqlClient.SqlException') {
+                $errorMsg = $currentLine.Trim()
                 if ($errorMsg -ne '' -and $errorMsg -notmatch '^\s*в ') {
                     if ($sqlErrors.ContainsKey($errorMsg)) {
                         $sqlErrors[$errorMsg]++
@@ -125,7 +142,12 @@ $errorLogs | ForEach-Object {
                     }
                 }
             }
+            $previousLine = $currentLine
         }
+    }
+    catch {
+        Write-Warning "Ошибка при анализе SQL ошибок в файле $($_.Name): $($_.Exception.Message)"
+        continue
     }
 }
 
